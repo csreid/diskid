@@ -204,6 +204,7 @@ class DiscWatcher:
                 return None
             log.info("%s: looks like a TV disc, not a movie (%s)", disc_dir.name, verdict.reason)
         log.info("identifying %s", disc_dir.name)
+        self.events.write("disc_started", disc=str(disc_dir))
         try:
             hint = arm.show_hint(self.config.arm_db, disc_dir) if self.config.arm_db else None
             if hint:

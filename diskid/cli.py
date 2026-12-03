@@ -355,29 +355,31 @@ def cmd_label(args) -> int:
     return 0
 
 
-def cmd_mcp(args) -> int:
-    """Serve the MCP tools over streamable HTTP (see diskid/mcp_server.py)."""
-    try:
-        import uvicorn
-        from . import mcp_server
-        from .jobs import RerunManager
-    except ImportError:
-        sys.exit("error: the MCP server needs the 'mcp' extra: uv sync --extra mcp")
-    token = os.environ.get("DISKID_MCP_TOKEN") or None
+def cmd_ui(args) -> int:
+    """Serve the web UI (see diskid/web.py)."""
+    from . import web
+    from .jobs import RerunManager
+    token = os.environ.get("DISKID_UI_TOKEN") or None
     state_dir = args.state_dir or cache.default_state_dir()
     ident = make_identifier(args, quiet=True)
-    ctx = mcp_server.McpContext(
+    ctx = web.UiContext(
         state_dir=state_dir, folders=[*args.dir, *args.triage], arm_db=args.arm_db,
         reruns=RerunManager(ident, state_dir), apply_min_score=args.apply_min_score,
-        calibration_log=calibration_path(args))
+        calibration_log=calibration_path(args), token=token)
     try:
-        app = mcp_server.make_app(ctx, host=args.host, port=args.port, token=token)
-    except ValueError as e:
+        server = web.make_server(ctx, args.host, args.port)
+    except (ValueError, OSError) as e:
         sys.exit(f"error: {e}")
-    logging.getLogger("diskid.mcp").info(
-        "serving MCP on http://%s:%d/mcp (%s)", args.host, args.port,
-        "bearer token required" if token else "loopback only, no token")
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    logging.getLogger("diskid.ui").info(
+        "serving the UI on http://%s:%d/ (%s)", args.host, args.port,
+        "token required" if token else "loopback only, no token")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        ctx.reruns.shutdown()
     return 0
 
 
@@ -498,30 +500,30 @@ def main() -> None:
                               "or ~/.local/state/diskid)")
     common(p_watch, watch=True)
 
-    p_mcp = sub.add_parser(
-        "mcp", help="serve diskid to a language model over MCP (streamable HTTP); the token "
-                    "comes from $DISKID_MCP_TOKEN and is required unless --host is loopback")
-    p_mcp.add_argument("dir", type=Path, nargs="*",
+    p_ui = sub.add_parser(
+        "ui", help="serve a web UI for the queue (approve, re-run, inspect); the token "
+                   "comes from $DISKID_UI_TOKEN and is required unless --host is loopback")
+    p_ui.add_argument("dir", type=Path, nargs="*",
                        default=[Path(p) for p in os.environ.get("DISKID_WATCH_DIR", "").split()],
                        help="folders of discs, as for `watch` (default: $DISKID_WATCH_DIR)")
-    p_mcp.add_argument("--triage", type=Path, action="append", metavar="DIR",
+    p_ui.add_argument("--triage", type=Path, action="append", metavar="DIR",
                        default=[Path(p) for p in os.environ.get("DISKID_TRIAGE_DIR", "").split()],
                        help="movie folders to include in the queue view (default: $DISKID_TRIAGE_DIR)")
-    p_mcp.add_argument("--arm-db", type=Path, metavar="FILE",
+    p_ui.add_argument("--arm-db", type=Path, metavar="FILE",
                        default=Path(os.environ["DISKID_ARM_DB"])
                        if os.environ.get("DISKID_ARM_DB") else None,
                        help="ARM's arm.db, for the queue view (default: $DISKID_ARM_DB)")
-    p_mcp.add_argument("--host", default="127.0.0.1",
+    p_ui.add_argument("--host", default="127.0.0.1",
                        help="address to listen on (default 127.0.0.1; use 0.0.0.0 for the LAN, "
-                            "which requires $DISKID_MCP_TOKEN)")
-    p_mcp.add_argument("--port", type=int, default=8765)
-    p_mcp.add_argument("--apply-min-score", type=float, default=0.99,
-                       help="`apply` refuses a plan with any confident file below this "
+                            "which requires $DISKID_UI_TOKEN)")
+    p_ui.add_argument("--port", type=int, default=8765)
+    p_ui.add_argument("--apply-min-score", type=float, default=0.99,
+                       help="Approve refuses a plan with any confident file below this "
                             "score (default 0.99)")
-    p_mcp.add_argument("--state-dir", type=Path, default=None,
+    p_ui.add_argument("--state-dir", type=Path, default=None,
                        help="where plans, state.json and events.jsonl are "
                             "(default: $STATE_DIRECTORY or ~/.local/state/diskid)")
-    common(p_mcp, watch=True)
+    common(p_ui, watch=True)
 
     p_apply = sub.add_parser("apply", help="carry out saved plan(s) from an earlier dry run, "
                                            "without re-running identification")
@@ -539,7 +541,7 @@ def main() -> None:
     p_plans.add_argument("--json", action="store_true", help="machine-readable output on stdout")
 
     args = parser.parse_args()
-    if args.command in ("watch", "mcp"):
+    if args.command in ("watch", "ui"):
         # journald adds timestamps; keep lines plain
         logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s",
                             stream=sys.stderr)
@@ -564,10 +566,10 @@ def main() -> None:
 
     if args.command == "label":
         sys.exit(cmd_label(args))
-    if args.command == "mcp":
+    if args.command == "ui":
         if not args.zip.is_file():
             sys.exit(f"error: no such file: {args.zip}")
-        sys.exit(cmd_mcp(args))
+        sys.exit(cmd_ui(args))
 
     is_file_cmd = args.command in ("identify", "check-movie")
     target = args.video if is_file_cmd else args.dir

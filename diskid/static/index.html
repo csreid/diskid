@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>diskid</title>
+<style>
+:root {
+  --bg: #f6f6f3; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e3e2dc;
+  --accent: #2d5bd8; --accent-ink: #fff; --ok: #1f7a46; --ok-bg: #e5f3ea;
+  --warn: #8a5a00; --warn-bg: #fbf1dc; --bad: #a8322b; --bad-bg: #f9e5e3;
+  --chip: #eeede8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9a9993; --line: #33332f;
+    --accent: #7096ff; --accent-ink: #0d0d0c; --ok: #6fcf97; --ok-bg: #1d3326;
+    --warn: #f0c060; --warn-bg: #3a2f16; --bad: #ff8a80; --bad-bg: #3d1f1c; --chip: #2b2b28;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: baseline; gap: 12px; padding: 14px 20px;
+  border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 17px; margin: 0; letter-spacing: .02em; }
+header .status { color: var(--muted); font-size: 13px; flex: 1; }
+header .stamp { color: var(--muted); font-size: 12px; }
+main { max-width: 1100px; margin: 0 auto; padding: 16px 20px 60px; display: grid; gap: 16px; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+section > h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+  margin: 0 0 10px; display: flex; gap: 8px; align-items: center; }
+.count { background: var(--chip); color: var(--ink); border-radius: 99px; padding: 0 8px; font-size: 12px; }
+.empty { color: var(--muted); }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.chip { background: var(--chip); border-radius: 6px; padding: 1px 7px; font-size: 12px; white-space: nowrap; }
+.chip.ok { background: var(--ok-bg); color: var(--ok); }
+.chip.warn { background: var(--warn-bg); color: var(--warn); }
+.chip.bad { background: var(--bad-bg); color: var(--bad); }
+.muted { color: var(--muted); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  border-radius: 7px; padding: 5px 11px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+select, input { font: inherit; background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 7px; padding: 4px 7px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 4px 8px 4px 0; }
+td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); vertical-align: top; }
+td.actions { white-space: nowrap; text-align: right; }
+td.actions button { margin-left: 4px; }
+.plan { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.plan + .plan { margin-top: 10px; }
+.plan h3 { margin: 0; font-size: 15px; }
+.note { margin: 6px 0 0; padding: 6px 9px; border-radius: 6px; font-size: 13px; }
+.note.warn { background: var(--warn-bg); color: var(--warn); }
+.note.bad { background: var(--bad-bg); color: var(--bad); }
+.bar { height: 6px; background: var(--chip); border-radius: 3px; overflow: hidden; width: 140px; }
+.bar > i { display: block; height: 100%; background: var(--accent); }
+details summary { cursor: pointer; color: var(--muted); }
+ul.plain { list-style: none; margin: 0; padding: 0; }
+ul.plain li { padding: 4px 0; border-top: 1px solid var(--line); }
+ul.plain li:first-child { border-top: 0; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 800px) { .grid2 { grid-template-columns: 1fr; } }
+dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink);
+  padding: 0; width: min(760px, 94vw); max-height: 86vh; }
+dialog::backdrop { background: rgba(0,0,0,.45); }
+dialog .body { padding: 16px 18px; overflow: auto; max-height: calc(86vh - 60px); }
+dialog .foot { padding: 10px 18px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; }
+dialog h3 { margin: 0 0 8px; }
+#toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink);
+  color: var(--bg); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 10; }
+#toast.show { opacity: 1; }
+#login { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>diskid</h1>
+  <div class="status" id="status">Loading…</div>
+  <div class="stamp" id="stamp"></div>
+</header>
+
+<main id="app">
+  <section id="login">
+    <h2>Sign in</h2>
+    <form id="login-form" class="row">
+      <input id="login-token" type="password" placeholder="DISKID_UI_TOKEN" autocomplete="current-password" class="grow">
+      <button class="primary" type="submit">Sign in</button>
+    </form>
+  </section>
+  <section id="now"><h2>Now</h2><div class="body"></div></section>
+  <section id="ready"><h2>Ready to approve <span class="count"></span></h2><div class="body"></div></section>
+  <section id="unsure"><h2>Unsure files <span class="count"></span></h2><div class="body"></div></section>
+  <div class="grid2">
+    <section id="folders"><h2>Folders</h2><div class="body"></div></section>
+    <section id="activity"><h2>Recent activity</h2><div class="body"></div></section>
+  </div>
+</main>
+
+<dialog id="dlg"><div class="body" id="dlg-body"></div><div class="foot" id="dlg-foot"></div></dialog>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const POLL_MS = 5000;
+let data = null;
+let pending = new Set();   // ids with a request in flight
+
+// ---------- tiny DOM helper (always textContent: names come from discs) ----------
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const pct = p => p == null ? "–" : p > 0.999 ? (p >= 1 ? "1" : p.toFixed(4))
+  : p >= 0.001 ? p.toFixed(3) : p > 0 ? p.toExponential(1) : "0";
+function ago(ts) {
+  if (!ts) return "";
+  const t = typeof ts === "number" ? ts * 1000 : Date.parse(ts);
+  if (isNaN(t)) return String(ts);
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 3500);
+}
+
+// ---------- API ----------
+async function api(path, body) {
+  const opts = body === undefined ? {} : {
+    method: "POST", headers: {"Content-Type": "application/json", "X-Diskid": "1"},
+    body: JSON.stringify(body)};
+  const r = await fetch(path, {credentials: "same-origin", ...opts});
+  let j = null;
+  try { j = await r.json(); } catch (_) {}
+  if (r.status === 401 && path !== "/api/login") { showLogin(true); throw new Error("sign in first"); }
+  if (!r.ok) throw new Error((j && j.error) || `HTTP ${r.status}`);
+  return j;
+}
+
+function showLogin(on) {
+  document.getElementById("login").style.display = on ? "block" : "none";
+  for (const id of ["now", "ready", "unsure", "folders", "activity"])
+    document.getElementById(id).style.display = on ? "none" : "";
+  if (on) document.getElementById("status").textContent = "Signed out";
+}
+document.getElementById("login-form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  try {
+    await api("/api/login", {token: document.getElementById("login-token").value});
+    showLogin(false); refresh();
+  } catch (e) { toast(e.message); }
+});
+
+async function refresh() {
+  try {
+    data = await api("/api/overview");
+    showLogin(false);
+    render();
+    document.getElementById("stamp").textContent = "updated " + new Date().toLocaleTimeString();
+  } catch (e) {
+    if (e.message !== "sign in first") document.getElementById("stamp").textContent = "⚠ " + e.message;
+  }
+}
+
+// ---------- rendering ----------
+function setBody(id, ...kids) {
+  const body = document.querySelector(`#${id} .body`);
+  body.replaceChildren(...kids.flat().filter(Boolean));
+}
+function setCount(id, n) {
+  const c = document.querySelector(`#${id} .count`);
+  if (c) c.textContent = n;
+}
+
+function render() {
+  const d = data;
+  // header summary
+  const bits = [];
+  const rip = d.arm_active.filter(j => j.stage === "ripping").length;
+  const tr = d.arm_active.filter(j => j.stage === "transcoding").length;
+  if (rip) bits.push(`${rip} ripping`);
+  if (tr) bits.push(`${tr} transcoding`);
+  if (d.watcher) bits.push(`identifying ${d.watcher.name}`);
+  bits.push(`${d.ready.reduce((n, p) => n + p.moves.length, 0)} file(s) ready`);
+  bits.push(`${d.uncertain.length} unsure`);
+  document.getElementById("status").textContent = bits.join(" · ");
+
+  renderNow(d); renderReady(d); renderUnsure(d); renderFolders(d); renderActivity(d);
+}
+
+function renderNow(d) {
+  const items = [];
+  for (const j of d.arm_active) {
+    const cls = j.stage === "ripping" ? "ok" : j.stage === "transcoding" ? "warn" : "";
+    items.push(h("li", {}, h("div", {class: "row"},
+      h("span", {class: "chip " + cls}, j.stage_words),
+      h("strong", {}, j.name || "?"),
+      h("span", {class: "muted"}, `ARM job ${j.id}` + (j.titles ? ` · ${j.titles} titles` : "")))));
+  }
+  if (d.watcher) items.push(h("li", {}, h("div", {class: "row"},
+    h("span", {class: "chip"}, "Identifying"), h("strong", {}, d.watcher.name),
+    h("span", {class: "muted"}, "started " + ago(d.watcher.since)))));
+  for (const j of d.reruns) {
+    const active = j.status === "queued" || j.status === "running";
+    const cls = j.status === "done" ? "ok" : j.status === "failed" ? "bad" : "";
+    const m = /clip (\d+)\/(\d+)/.exec(j.progress || "");
+    items.push(h("li", {}, h("div", {class: "row"},
+      h("span", {class: "chip " + cls}, "Re-run " + j.status),
+      h("strong", {}, j.name),
+      m ? h("div", {class: "bar", title: j.progress}, h("i", {style: `width:${100 * m[1] / m[2]}%`})) : null,
+      h("span", {class: "muted grow"}, active ? (j.progress || "") : j.summary),
+      j.status === "done" && j.new_file_id ? h("button", {onclick: () => inspect(j.new_file_id)}, "Inspect") : null)));
+  }
+  if (!d.arm_enabled) items.push(h("li", {class: "muted"}, "ARM database not configured (--arm-db), so rip status isn't shown."));
+  for (const j of d.arm_done.slice(0, 2)) {
+    items.push(h("li", {class: "muted"}, `Last finished: ARM job ${j.id} ${j.name || "?"} – ${j.status}`
+      + (j.errors ? ` (errors: ${j.errors})` : "")));
+  }
+  setBody("now", items.length ? h("ul", {class: "plain"}, items) : h("div", {class: "empty"}, "Nothing happening."));
+}
+
+function renderReady(d) {
+  setCount("ready", d.ready.length);
+  if (!d.ready.length) return setBody("ready", h("div", {class: "empty"}, "Nothing waiting to be moved."));
+  setBody("ready", d.ready.map(p => {
+    const busy = pending.has("plan:" + p.id);
+    return h("div", {class: "plan"},
+      h("div", {class: "row"},
+        h("div", {class: "grow"},
+          h("h3", {}, p.show || "?"),
+          h("div", {class: "muted"}, `${p.folders.join(", ")} · plan ${p.id} · ${ago(p.made)}`
+            + (p.unsure ? ` · ${p.unsure} unsure file(s) stay behind` : ""))),
+        h("button", {class: "primary", disabled: busy || !p.moves.length || p.blocked.length > 0,
+                     onclick: () => confirmApply(p)},
+          busy ? "Moving…" : `Approve ${p.moves.length}`)),
+      p.moves.length ? h("table", {},
+        h("tr", {}, h("th", {}, "File"), h("th", {}, "Episode"), h("th", {}, "Score"), h("th", {}, "Goes to")),
+        p.moves.map(m => h("tr", {},
+          h("td", {class: "mono"}, m.name),
+          h("td", {}, h("strong", {}, m.episode || "?"), m.title ? h("span", {class: "muted"}, " " + m.title) : null),
+          h("td", {}, pct(m.score)),
+          h("td", {class: "mono muted"}, m.target)))) : null,
+      p.blocked.length ? h("div", {class: "note bad"}, "Can't approve – score too low: " + p.blocked.join("; ")) : null,
+      p.problems.length ? h("div", {class: "note warn"}, "Will be skipped: " + p.problems.join("; ")) : null);
+  }));
+}
+
+function renderUnsure(d) {
+  setCount("unsure", d.uncertain.length);
+  if (!d.uncertain.length) return setBody("unsure", h("div", {class: "empty"}, "No unsure files."));
+  const running = new Set(d.reruns.filter(j => j.status === "queued" || j.status === "running").map(j => j.file_id));
+  setBody("unsure", h("table", {},
+    h("tr", {}, h("th", {}, "File"), h("th", {}, "Disc / show"), h("th", {}, "Best guess"), h("th", {}, "")),
+    d.uncertain.map(f => {
+      const tag = f.likely === "episode" ? h("span", {class: "chip ok", title: f.hint}, "likely episode")
+                : f.likely === "extra" ? h("span", {class: "chip", title: f.hint}, "probably extra") : null;
+      const isRunning = running.has(f.id) || pending.has("rerun:" + f.id);
+      return h("tr", {},
+        h("td", {class: "mono"}, f.name),
+        h("td", {}, f.disc, h("div", {class: "muted"}, f.show || "?")),
+        h("td", {}, h("div", {class: "row"}, h("strong", {}, f.best_guess || "?"),
+                     h("span", {class: "muted"}, pct(f.best_score)), tag)),
+        h("td", {class: "actions"},
+          h("button", {onclick: () => inspect(f.id)}, "Inspect"),
+          h("button", {disabled: isRunning, onclick: () => askRerun(f)}, isRunning ? "Re-running…" : "Re-run")));
+    })));
+}
+
+function renderFolders(d) {
+  const group = (title, rows, fmt, open) => rows.length ? h("details", {open},
+    h("summary", {}, `${title} (${rows.length})`),
+    h("ul", {class: "plain"}, rows.map(r => h("li", {}, fmt(r))))) : null;
+  const name = r => [h("strong", {}, r.name), h("span", {class: "muted"}, ` ${r.root} · ${r.files} file(s)`)];
+  const parts = [
+    group("Needs a look", d.look, r => [...name(r), h("div", {class: "muted"}, r.why)], true),
+    group("Being written / settling", d.busy, r => [...name(r), h("div", {class: "muted"}, r.why)], true),
+    group("Movies (diskid doesn't file these)", d.movies, name, false),
+    group("Leftovers from filed discs", d.leftovers, name, false),
+  ].filter(Boolean);
+  setBody("folders", parts.length ? parts : h("div", {class: "empty"}, "Staging is empty."));
+}
+
+function renderActivity(d) {
+  if (!d.events.length) return setBody("activity", h("div", {class: "empty"}, "No events yet."));
+  setBody("activity", h("ul", {class: "plain"}, d.events.map(e => h("li", {class: "row"},
+    h("span", {class: "grow"}, e.text), h("span", {class: "muted", title: e.ts}, ago(e.ts))))));
+}
+
+// ---------- dialogs ----------
+const dlg = document.getElementById("dlg");
+function openDialog(body, foot) {
+  document.getElementById("dlg-body").replaceChildren(...body);
+  document.getElementById("dlg-foot").replaceChildren(...foot);
+  if (!dlg.open) dlg.showModal();
+}
+const closeBtn = (label = "Cancel") => h("button", {onclick: () => dlg.close()}, label);
+
+function confirmApply(p) {
+  openDialog([
+    h("h3", {}, `Move ${p.moves.length} file(s) of ${p.show}?`),
+    h("p", {class: "muted"}, "Files are moved into the library. Nothing is overwritten; a file whose target already exists is skipped."),
+    h("table", {}, p.moves.map(m => h("tr", {},
+      h("td", {class: "mono"}, m.name), h("td", {}, m.episode), h("td", {class: "mono muted"}, m.target)))),
+  ], [closeBtn(), h("button", {class: "primary", onclick: () => { dlg.close(); doApply(p); }}, "Move them")]);
+}
+async function doApply(p) {
+  pending.add("plan:" + p.id); render();
+  try {
+    const r = await api(`/api/plans/${p.id}/apply`, {signature: p.signature});
+    toast(`Moved ${r.moved} file(s)` + (r.skipped.length ? `; skipped ${r.skipped.length}` : ""));
+    if (r.skipped.length) alert("Not moved:\n" + r.skipped.join("\n"));
+  } catch (e) { toast(e.message); }
+  pending.delete("plan:" + p.id); refresh();
+}
+
+function askRerun(f) {
+  const sel = h("select", {}, [10, 20, 30, 40].map(n => h("option", {value: n, selected: n === 20}, `${n} clips`)));
+  openDialog([
+    h("h3", {}, "Re-run " + f.name),
+    h("p", {}, "Re-identifies this file with more audio samples, in the background. It never moves anything; if it's identified it shows up under Ready to approve."),
+    h("div", {class: "row"}, "Sample up to", sel),
+  ], [closeBtn(), h("button", {class: "primary", onclick: () => { dlg.close(); doRerun(f, +sel.value); }}, "Start")]);
+}
+async function doRerun(f, clips) {
+  pending.add("rerun:" + f.id); render();
+  try { const j = await api(`/api/files/${f.id}/rerun`, {clips}); toast(`Started ${j.id}`); }
+  catch (e) { toast(e.message); }
+  pending.delete("rerun:" + f.id); refresh();
+}
+
+async function inspect(fid) {
+  let f;
+  try { f = await api(`/api/files/${fid}`); } catch (e) { return toast(e.message); }
+  const verdict = f.confident
+    ? h("p", {}, h("span", {class: "chip ok"}, "Identified"), ` ${f.episode} (${pct(f.score)})`, f.episode_title ? ` – ${f.episode_title}` : "")
+    : h("p", {}, h("span", {class: "chip warn"}, "Not identified"), ` best guess ${f.best_guess || "?"} (${pct(f.best_score)}); needs ${data.apply_min_score}`);
+  const top = f.ranked.length ? f.ranked[0].p : 0;
+  const body = [
+    h("h3", {class: "mono"}, f.name),
+    h("div", {class: "muted"}, `${f.disc} · ${f.show || "?"}` +
+      (f.duration ? ` · ${Math.floor(f.duration / 60)}:${String(Math.floor(f.duration % 60)).padStart(2, "0")}` : "") +
+      (f.clips_used != null ? ` · ${f.clips_used} clips used` : "") + (f.on_disk ? "" : " · file is gone")),
+    verdict,
+    f.gap ? h("div", {class: "note " + (f.gap.startsWith("does not") ? "warn" : "")}, "Disc context: " + f.gap) : null,
+    f.error ? h("div", {class: "note bad"}, f.error) : null,
+  ];
+  if (f.ranked.length) {
+    body.push(h("h4", {}, "Top matches ", h("span", {class: "muted"}, "(IMDb aired order)")),
+      h("table", {}, f.ranked.map((r, i) => h("tr", {},
+        h("td", {}, h("strong", {}, r.code)),
+        h("td", {}, h("div", {class: "bar"}, h("i", {style: `width:${Math.max(1, 100 * r.p)}%`}))),
+        h("td", {}, pct(r.p)),
+        h("td", {class: "muted"}, i && r.p > 0 ? `${Math.round(top / r.p)}× less likely` : ""))),
+        h("tr", {}, h("td", {}, "Not an episode"), h("td", {}, h("div", {class: "bar"}, h("i", {style: `width:${Math.max(1, 100 * (f.null || 0))}%`}))), h("td", {}, pct(f.null)), h("td", {}))));
+  } else {
+    body.push(h("p", {class: "muted"}, "No clip details recorded for this file (identified before calibration logging, or logging is off)."));
+  }
+  if (f.clips.length) {
+    body.push(h("details", {}, h("summary", {}, `Clip by clip (${f.clips.length})`),
+      h("table", {}, h("tr", {}, h("th", {}, "At"), h("th", {}, "Leader"), h("th", {}, "Null"), h("th", {}, "Heard")),
+        f.clips.map(c => h("tr", {},
+          h("td", {class: "mono"}, `${Math.round(c.t)}s`),
+          h("td", {}, c.leader ? `${c.leader} ${pct(c.leader_p)}` : "–"),
+          h("td", {}, pct(c.null)),
+          h("td", {class: c.text ? "" : "muted"}, c.text || "(silent)"))))));
+  }
+  const foot = [closeBtn("Close")];
+  if (f.can_label) {
+    const inp = h("input", {placeholder: "S01E03", size: 8, value: f.confident ? (f.episode || "") : (f.best_guess || "")});
+    body.push(h("h4", {}, "Label"), h("p", {class: "muted"},
+      "If you've checked which episode this really is, record it (IMDb numbering). It becomes ground truth for tuning the matcher; it doesn't move the file."),
+      h("div", {class: "row"}, inp, h("button", {onclick: async () => {
+        try { const r = await api(`/api/files/${f.id}/label`, {episode: inp.value}); toast(`Labelled ${r.labelled}`); }
+        catch (e) { toast(e.message); }
+      }}, "Save label")));
+  }
+  if (!f.confident && f.on_disk) foot.unshift(h("button", {onclick: () => askRerun(f)}, "Re-run…"));
+  openDialog(body, foot);
+}
+
+refresh();
+setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+</script>
+</body>
+</html>

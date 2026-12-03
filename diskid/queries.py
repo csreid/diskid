@@ -1,9 +1,8 @@
 """Read-side views of diskid's durable state: plans, per-disc state, ARM jobs.
 
 Everything here only *reads* (plus `plan_moves`, which inspects the filesystem).
-It exists so the MCP server -- and anything else that wants to answer "what's in
-the queue?" -- doesn't re-derive it from files. Output is compact text, meant to
-be read by a small language model as well as a person.
+It exists so the web UI -- and anything else that wants to answer "what's in
+the queue?" -- doesn't re-derive it from files. Results are plain JSON-able data.
 
 A *file id* names one entry of one plan: `<plan id>.<index>`, e.g. `5ee1cb8c.3`.
 Plans are immutable once written, so an id keeps pointing at the same entry; a
@@ -59,13 +58,6 @@ def find_observation(calibration_log: Path | None, obs_id: str | None) -> dict |
     except (OSError, json.JSONDecodeError):
         return None
     return found
-
-
-def _p(x: float | None) -> str:
-    """A probability, readable at both ends: 0.998, 4.2e-05."""
-    if x is None:
-        return "-"
-    return f"{x:.3f}" if x >= 0.001 else (f"{x:.1e}" if x > 0 else "0")
 
 
 def _code(season: int, episode: int) -> str:
@@ -132,51 +124,30 @@ def gap_hint(plan: dict, entry: dict, context: dict | None = None) -> str | None
                                            else "outside that range") + " - possibly an extra")
 
 
-def describe_file(plan: dict, idx: int, entry: dict, obs: dict | None, detail: bool = False,
-                  context: dict | None = None) -> str:
+def file_detail(plan: dict, idx: int, entry: dict, obs: dict | None,
+                context: dict | None = None) -> dict[str, Any]:
     """Everything known about one file's verdict: top matches, null probability, clips, gap hint."""
-    name = _name(entry)
-    head = f"{file_id(plan['id'], idx)}  {name}  show={plan['show']}"
-    if obs and obs.get("duration"):
-        mins = obs["duration"] / 60
-        head += f"  length {int(mins)}:{int(obs['duration'] % 60):02d}"
-    lines = [head]
-    if entry["confident"]:
-        lines.append(f"Verdict: identified as {entry['episode']} ({_p(entry.get('score'))}).")
-    else:
-        lines.append("Verdict: NOT identified (needs a score of 0.99 or more).")
-    if not obs:
-        lines.append("No recorded clip details for this file (identified before calibration "
-                     "logging, or logging is off).")
-        if entry.get("best_guess"):
-            lines.append(f"Best guess {entry['best_guess']} ({_p(entry.get('best_score'))}).")
-    else:
-        lines.append(f"Used {obs['n_clips']} clips"
-                     + (f" ({len(obs['clips']) - obs['n_clips']} silent)"
-                        if len(obs["clips"]) > obs["n_clips"] else "") + ".")
-        lines.append("Top matches (probability, aired-order numbers):")
-        top = obs["ranked"]
-        for i, (s_, e_, p_) in enumerate(top):
-            rel = ""
-            if i and top[0][2] > 0 and p_ > 0:
-                rel = f"  ({top[0][2] / p_:.0f}x less likely than #1)"
-            lines.append(f"  {i + 1}. {_code(s_, e_)}  {_p(p_)}{rel}")
-        lines.append(f"Not any episode of this show: {_p(obs.get('null'))}")
-    hint = gap_hint(plan, entry, context)
-    if hint:
-        lines.append("Disc context: " + hint + ".")
-    if obs and detail:
-        lines.append("Clip by clip (time in file, leader so far, not-an-episode probability, text):")
-        for c in obs["clips"]:
-            text = (c["text"].strip() or "(silent)")[:70]
-            if c.get("top"):
-                lines.append(f"  {int(c['t']):>5}s  {_code(*c['top'][:2])} {_p(c['top'][2])}  "
-                             f"null {_p(c.get('null'))}  \"{text}\"")
-            else:
-                lines.append(f"  {int(c['t']):>5}s  {text}")
-    elif obs:
-        lines.append("For the clip-by-clip transcripts call inspect_file with detail=true.")
-    return "\n".join(lines)
+    out: dict[str, Any] = dict(
+        id=file_id(plan["id"], idx), name=_name(entry), show=plan["show"],
+        disc=disc_dir_of(entry["file"]).name, confident=entry["confident"],
+        episode=entry.get("episode"), episode_title=entry.get("episode_title"),
+        score=entry.get("score"), best_guess=entry.get("best_guess"),
+        best_score=entry.get("best_score"),
+        target=str(Path(*Path(entry["target"]).parts[-3:])) if entry.get("target") else None,
+        error=entry.get("error"), warnings=entry.get("warnings") or [],
+        on_disk=os.path.isfile(entry["file"]), plan=plan["id"], made=plan["created"],
+        gap=gap_hint(plan, entry, context),
+        duration=None, clips_used=None, ranked=[], null=None, clips=[])
+    if obs:
+        out.update(duration=obs.get("duration"), clips_used=obs.get("n_clips"),
+                   null=obs.get("null"),
+                   ranked=[dict(code=_code(s_, e_), p=p_) for s_, e_, p_ in obs.get("ranked", [])],
+                   clips=[dict(t=c.get("t"), text=c.get("text", "").strip(),
+                               leader=_code(*c["top"][:2]) if c.get("top") else None,
+                               leader_p=c["top"][2] if c.get("top") else None,
+                               null=c.get("null"))
+                          for c in obs.get("clips", [])])
+    return out
 
 
 def get_plan(state_dir: Path, plan_id: str) -> dict:
@@ -197,29 +168,6 @@ def get_entry(state_dir: Path, fid: str) -> tuple[dict, int, dict]:
 
 def _name(entry: dict) -> str:
     return Path(entry["file"]).name
-
-
-def _score(entry: dict) -> str:
-    s = entry.get("score") if entry.get("confident") else entry.get("best_score")
-    return f"{s:.3f}" if s is not None else "-"
-
-
-def describe_plan(plan: dict) -> str:
-    """One line per file: id, name, verdict, target; plus a header and counts."""
-    es = plan["entries"]
-    ok = [e for e in es if e["confident"]]
-    state = "applied" if plan.get("applied") else "NOT applied"
-    lines = [f"plan {plan['id']}  {plan['show'] or '?'}  {len(ok)}/{len(es)} identified  "
-             f"({state}, made {plan['created'][:16].replace('T', ' ')})"]
-    for i, e in enumerate(es):
-        fid = file_id(plan["id"], i)
-        if e["confident"]:
-            tgt = Path(e["target"]).name if e.get("target") else "?"
-            lines.append(f"  {fid}  {_name(e)}  ->  {e['episode']} ({_score(e)})  {tgt}")
-        else:
-            guess = e.get("best_guess") or "?"
-            lines.append(f"  {fid}  {_name(e)}  ->  UNSURE, best guess {guess} ({_score(e)})")
-    return "\n".join(lines)
 
 
 def recent_plans(state_dir: Path, limit: int = RECENT_PLANS) -> list[dict]:
@@ -244,35 +192,21 @@ def uncertain_files(state_dir: Path, limit: int = 20) -> list[dict]:
         if e["confident"] or e.get("error") or not os.path.isfile(path):
             continue
         hint = gap_hint(plan, e, context)
+        kind = (hint or "").split(":")[0]
         out.append(dict(id=file_id(plan["id"], i), name=_name(e), disc=disc_dir_of(path).name,
                         show=plan["show"], best_guess=e.get("best_guess"),
-                        best_score=e.get("best_score"), made=plan["created"],
-                        gap=(hint or "").split(":")[0]))
+                        best_score=e.get("best_score"), made=plan["created"], hint=hint,
+                        likely={"fits a gap": "episode", "fits the disc's sequence": "episode",
+                                "does not fit a gap": "extra"}.get(kind)))
     out.sort(key=lambda r: r["made"], reverse=True)
     return out[:limit]
 
 
-def describe_uncertain(rows: list[dict]) -> str:
-    if not rows:
-        return "No unidentified files waiting."
-    lines = [f"{len(rows)} file(s) not identified (newest first):"]
-    for r in rows:
-        score = f"{r['best_score']:.3f}" if r["best_score"] is not None else "-"
-        tag = {"fits a gap": "  [LIKELY AN EPISODE: best guess fills a gap on its disc]",
-               "fits the disc's sequence": "  [LIKELY AN EPISODE: best guess continues its disc's run]",
-               "does not fit a gap": "  [probably an extra: no gap on its disc fits]"}.get(r["gap"], "")
-        lines.append(f"  {r['id']}  {r['name']}  disc '{r['disc']}'  show={r['show']}  "
-                     f"best guess {r['best_guess'] or '?'} ({score}){tag}")
-    lines.append("Why a file is unsure: inspect_file(file_id). Retry one with more samples: "
-                 "rerun(file_id) (worth it mainly for the likely episodes).")
-    return "\n".join(lines)
-
-
-#: What the watcher's recorded outcomes mean, in words that can't be mistaken for a workflow step.
+#: What the watcher's recorded outcomes mean, for a person reading the queue.
 _OUTCOME_WORDS = {
-    "triage_movie": "looks like a movie, not TV: left alone, nothing to do",
-    "triage_review": "could not tell movie from TV: left alone, needs a person to look",
-    "no_show": "could not work out which show this is: needs a person to say",
+    "triage_movie": "looks like a movie, not TV: left alone",
+    "triage_review": "could not tell movie from TV: left alone, needs a look",
+    "no_show": "could not work out which show this is",
 }
 
 
@@ -280,20 +214,33 @@ def _disc_state(state: dict, folder: Path) -> dict:
     return state.get(str(folder), {})
 
 
-def _ready_plans(state_dir: Path, min_score: float, limit: int = 10) -> list[dict]:
+def ready_plans(state_dir: Path, min_score: float, limit: int = 10,
+                dirs: set[Path] | None = None) -> list[dict]:
     """Plans that have files which could be moved right now (newest first).
 
     Uses the same checks as `plan_moves`, so stale plans (sources gone, targets
-    already there) never show up.
+    already there) never show up. Each carries its moves, problems and blocked
+    files, plus the `signature` an apply must echo back. `dirs`, if given, collects
+    the disc folders the moves come from.
     """
     out = []
     for plan in reversed(recent_plans(state_dir)):
         info = plan_moves(plan, min_score)
         if not (info["moves"] or info["blocked"]):
             continue
-        out.append(dict(id=plan["id"], show=plan["show"], n=len(info["moves"]),
-                        blocked=len(info["blocked"]),
-                        folders={disc_dir_of(src) for src, _ in info["moves"]}))
+        by_src = {e["file"]: e for e in plan["entries"]}
+        if dirs is not None:
+            dirs.update(disc_dir_of(src) for src, _ in info["moves"])
+        out.append(dict(
+            id=plan["id"], show=plan["show"], made=plan["created"],
+            folders=sorted({disc_dir_of(src).name for src, _ in info["moves"]}),
+            moves=[dict(name=Path(src).name, episode=by_src[src].get("episode"),
+                        title=by_src[src].get("episode_title"), score=by_src[src].get("score"),
+                        target=str(Path(*Path(tgt).parts[-3:])))
+                   for src, tgt in info["moves"]],
+            problems=info["problems"], blocked=info["blocked"],
+            unsure=sum(not e["confident"] for e in plan["entries"]),
+            signature=info["signature"]))
         if len(out) >= limit:
             break
     return out
@@ -311,33 +258,29 @@ def _moved_from(state_dir: Path) -> dict[Path, int]:
 
 
 #: ARM job statuses in words that can't be lumped together ("ripping" is only the first stage).
-_ARM_ACTIVE = {
-    "ripping": "Ripping now (the disc is in the drive)",
-    "transcoding": "Transcoding (the disc is already out; ARM is converting the rips)",
-    "info": "Reading the disc (just inserted)",
+ARM_STAGES = {
+    "ripping": "Ripping (disc in the drive)",
+    "transcoding": "Transcoding (disc is out)",
+    "info": "Reading the disc",
     "waiting": "Waiting to start",
 }
 
 
-def _names(items: list[str], cap: int = 8) -> str:
-    return ", ".join(items[:cap]) + (f", +{len(items) - cap} more" if len(items) > cap else "")
-
-
 def queue(state_dir: Path, folders: list[Path], arm_db: Path | None = None,
-          min_score: float = 0.99) -> str:
+          min_score: float = 0.99) -> dict[str, Any]:
     """What needs attention, sorted by what to do about it.
 
     Staging folders are split into: ready to apply (shown under their plans),
-    still being written by ARM, left over from discs already filed (ignorable),
-    movies waiting for a person (diskid doesn't file movies), and the few that
-    need a person to look.
+    still being written by ARM or settling, left over from discs already filed
+    (ignorable), movies (diskid doesn't file movies), and the few that need a
+    person to look.
     """
     try:
         state = json.loads((state_dir / "state.json").read_text())
     except (OSError, json.JSONDecodeError):
         state = {}
-    ready = _ready_plans(state_dir, min_score)
-    ready_folders = {d for r in ready for d in r["folders"]}
+    ready_folders: set[Path] = set()
+    ready = ready_plans(state_dir, min_score, dirs=ready_folders)
     moved = _moved_from(state_dir)
 
     busy, leftovers, movies, look = [], [], [], []
@@ -357,75 +300,107 @@ def queue(state_dir: Path, folders: list[Path], arm_db: Path | None = None,
             s = _disc_state(state, d)
             outcome = s.get("outcome")
             fresh = time.time() - max(mtimes) < SETTLING_SECONDS
+            row = dict(name=d.name, root=root.name, files=n)
             if d in ready_folders:
-                continue                                    # listed under Ready to apply
+                continue                                    # listed under ready
             if arm_db and arm.job_active(arm_db, d):
-                busy.append((d.name, n))                    # ARM is still writing it
+                busy.append({**row, "why": "ARM is still writing it"})
             elif moved.get(d):
-                leftovers.append((d.name, n))
+                leftovers.append(row)
             elif fresh and not outcome:
-                busy.append((d.name, n))                    # ARM just finished; watcher not yet
+                busy.append({**row, "why": "ARM just finished; the watcher picks it up shortly"})
             elif outcome == "triage_movie":
-                movies.append((d.name, n))
+                movies.append(row)
             else:
                 if outcome == "done":
-                    why = f"checked, {s.get('identified')} of {s.get('total')} files identified, none ready"
+                    why = (f"checked, {s.get('identified')} of {s.get('total')} files "
+                           "identified, none ready")
                 elif outcome in _OUTCOME_WORDS:
                     why = _OUTCOME_WORDS[outcome]
                 else:
-                    why = "not processed yet (still settling, or still being written)"
-                look.append(f"  [{root.name}] {d.name}: {n} file(s) - {why}")
+                    why = "not processed yet"
+                look.append({**row, "why": why})
 
     jobs = arm.recent_jobs(arm_db, 8) if arm_db else []
-    active = {k: [j for j in jobs if j["status"] == k] for k in _ARM_ACTIVE}
-    done = [j for j in jobs if j["status"] in arm.FINISHED]
+    arm_active = [dict(id=j.get("job_id"), name=j.get("label") or j.get("title"),
+                       stage=j["status"], stage_words=ARM_STAGES[j["status"]],
+                       titles=j.get("no_of_titles"), started=j.get("start_time"))
+                  for j in jobs if j.get("status") in ARM_STAGES]
+    arm_done = [dict(id=j.get("job_id"), name=j.get("label") or j.get("title"),
+                     status=j["status"], errors=j.get("errors"), stopped=j.get("stop_time"))
+                for j in jobs if j.get("status") in arm.FINISHED][:3]
+    return dict(arm_enabled=bool(arm_db), arm_active=arm_active, arm_done=arm_done,
+                ready=ready, busy=busy, look=look, movies=movies, leftovers=leftovers)
 
-    parts = [f"{len(active['ripping'])} ripping", f"{len(active['transcoding'])} transcoding"] if jobs else []
-    parts.append(f"{len(ready)} plan(s) ready to apply ({sum(r['n'] for r in ready)} files)")
-    parts.append(f"{len(look)} folder(s) need a person")
-    if movies:
-        parts.append(f"{len(movies)} movie(s) waiting for you")
-    if leftovers:
-        parts.append(f"{len(leftovers)} folder(s) of leftovers (ignorable)")
-    out = ["Summary: " + " | ".join(parts)]
 
-    if jobs:
-        out.append("ARM (the ripper):")
-        for status, words in _ARM_ACTIVE.items():
-            if active[status]:
-                out.append(f"  {words}: " + "; ".join(
-                    f"job {j['job_id']} {j.get('label') or j.get('title')} ({j.get('no_of_titles')} titles)"
-                    for j in active[status]))
-        for j in done[:2]:
-            extra = f", errors: {j['errors']}" if j.get("errors") else ""
-            out.append(f"  Last finished: job {j['job_id']} {j.get('label') or j.get('title')} - "
-                       f"{j['status']}{extra}")
-    if ready:
-        out.append("Ready to apply (identified files that can be moved into the library now):")
-        for r in ready:
-            folder = _names(sorted(d.name for d in r["folders"]), 2)
-            out.append(f"  plan {r['id']} ({r['show']}): " + (
-                f"{r['blocked']} file(s) score too low to apply; rerun them first" if r["blocked"] and not r["n"]
-                else f"{r['n']} file(s) ready, from '{folder}' -> preview_apply('{r['id']}')"))
-    else:
-        out.append("Ready to apply: nothing. No plan has files waiting to be moved.")
-    if busy:
-        out.append("Still being written or settling (the watcher picks these up by itself a few "
-                   "minutes after ARM finishes; nothing for you to do yet): "
-                   + _names([f"{name} ({n})" for name, n in busy]))
-    if look:
-        out.append("Needs a person:")
-        out += look
-    if movies:
-        out.append("Movies waiting for you to file (diskid doesn't file movies): "
-                   + _names([name for name, _ in movies]))
-    if leftovers:
-        files = sum(n for _, n in leftovers)
-        out.append(f"Leftovers from discs already filed ({len(leftovers)} folders, {files} files; "
-                   "usually extras or titles that matched nothing; safe to ignore): "
-                   + _names([f"{name} ({n})" for name, n in leftovers], 6)
-                   + ". unidentified lists them with hints.")
-    return "\n".join(out)
+#: Events that end a `disc_started`.
+_DISC_FINISHED = ("disc_processed", "disc_no_show", "disc_error")
+
+#: Events worth showing a person, in words.
+_EVENT_WORDS = {
+    "disc_started": "started identifying",
+    "disc_processed": "identified",
+    "disc_no_show": "no show found for",
+    "disc_error": "error on",
+    "disc_triaged": "triaged",
+    "plan_applied": "applied plan",
+    "ui_apply": "approved plan",
+    "dirs_pruned": "cleaned up folders after plan",
+}
+
+
+def recent_events(state_dir: Path, n: int = 40, scan_bytes: int = 256 * 1024) -> list[dict]:
+    """The newest `n` noteworthy events (newest first), read from the log's tail."""
+    path = state_dir / "events.jsonl"
+    try:
+        with path.open("rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - scan_bytes))
+            lines = f.read().decode(errors="replace").splitlines()[1 if size > scan_bytes else 0:]
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(ev, dict) and ev.get("event") in _EVENT_WORDS:
+            out.append(ev)
+    return out[::-1][:n]
+
+
+def describe_event(ev: dict) -> str:
+    """One event as a short line for a person."""
+    kind = ev["event"]
+    what = _EVENT_WORDS.get(kind, kind)
+    if "disc" in ev:
+        text = f"{what} {Path(ev['disc']).name}"
+        if kind == "disc_processed":
+            text += f": {ev.get('show') or '?'}, {ev.get('identified')}/{ev.get('total')} files"
+            if ev.get("moved"):
+                text += f", {ev['moved']} moved"
+        elif kind == "disc_triaged":
+            text += f" as {ev.get('verdict')}"
+        elif kind in ("disc_error", "disc_no_show"):
+            text += f": {ev.get('error') or ev.get('reason') or ''}"
+        return text
+    if kind in ("plan_applied", "ui_apply"):
+        return f"{what} {ev.get('plan')}" + (f": {ev['moved']} moved" if "moved" in ev else "")
+    if kind == "dirs_pruned":
+        return f"{what} {ev.get('plan')}"
+    return what
+
+
+def watcher_busy(events: list[dict]) -> dict | None:
+    """The disc the watcher is identifying now (name, since), if the newest disc event says so."""
+    for ev in events:                       # newest first
+        if ev["event"] == "disc_started":
+            return dict(name=Path(ev["disc"]).name, since=ev.get("ts"))
+        if ev["event"] in _DISC_FINISHED:
+            return None
+    return None
 
 
 def plan_moves(plan: dict, min_score: float) -> dict[str, Any]:

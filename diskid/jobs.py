@@ -1,7 +1,7 @@
 """Background re-identification of single files ("rerun this one with more samples").
 
 A rerun transcribes up to a few dozen clips, which takes minutes -- longer than
-most tool-calling clients will wait on one call. So `submit` returns a job id at
+a web request should wait. So `submit` returns a job id at
 once and a single worker thread does the work (one at a time: the speech-to-text
 server and the CPU are shared). Jobs live in memory only; what matters is kept
 in the *plan* each rerun writes, so a restart loses nothing but the progress.
@@ -73,7 +73,7 @@ class RerunManager:
             res = ident.identify_file(path, job["show"])
             entry = cache.entry_for(res)
             plan_id = cache.save_mapping(
-                "mcp-rerun", job["show"], [entry], state_dir=self.state_dir, dry_run=True,
+                "rerun", job["show"], [entry], state_dir=self.state_dir, dry_run=True,
                 show_imdb=plan.get("show_imdb"),
                 source_dir=plan.get("source_dir") or str(path.parent))
             job.update(plan_id=plan_id, new_file_id=queries.file_id(plan_id, 0))
@@ -98,6 +98,10 @@ class RerunManager:
         if job is None:
             raise queries.LookupFailed(f"no job {job_id!r} (jobs are forgotten on restart)")
         return dict(job)
+
+    def recent(self, n: int = 10) -> list[dict[str, Any]]:
+        """The newest `n` jobs of any status, newest first."""
+        return [dict(j) for j in list(self._jobs.values())[::-1][:n]]
 
     def active(self) -> list[dict[str, Any]]:
         return [dict(j) for j in self._jobs.values() if j["status"] in ("queued", "running")]

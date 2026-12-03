@@ -186,7 +186,7 @@ Everything is kept under the state directory (`$STATE_DIRECTORY`, else
   `--no-calibration-log`; `DISKID_CALIBRATION_LOG` overrides the path.
   `diskid label <observation-id> S02E06` records a hand-checked answer (IMDb numbering) that
   outranks `plan_applied`.
-- Applying a plan (via `diskid apply`, the watcher or the MCP `apply`) also removes the now-empty
+- Applying a plan (via `diskid apply`, the watcher or the UI's Approve) also removes the now-empty
   disc folder and its empty subfolders (`rmdir` only, so a folder with any file stays), logged as
   `dirs_pruned`. With `--arm-db`/`DISKID_ARM_DB` it skips a folder ARM still has a running job for.
 - `reports/`: the full `DiscResult` with candidate rankings, for reviewing misses.
@@ -222,42 +222,35 @@ Practical notes for a Pi:
 - `systemctl stop` aborts a disc in progress at the next clip; nothing is
   renamed until a disc's identification finishes.
 
-## MCP server (drive diskid from a language model)
+## Web UI
 
-`diskid mcp` serves nine tools over MCP's streamable HTTP transport so a model
-(Open WebUI with a local model, say) can answer "what's in the queue?" and "rerun
-the unidentified ones with more samples":
+`diskid ui` serves a single page (standard library only, no extra dependencies) for
+the queue:
 
-| Tool | Does |
-|---|---|
-| `queue` | disc folders in staging with their state, the latest ARM jobs, reruns in progress |
-| `unidentified` | files that couldn't be identified and are still on disk, tagged when the best guess fills a gap on the disc (likely an episode) or doesn't (likely an extra) |
-| `inspect_file(file_id, detail)` | why a file got its verdict: top matches with probabilities, the "not an episode" probability, clips used, gap hint; `detail` adds each clip's transcript |
-| `show_plan(plan_id)` | a plan's files and verdicts |
-| `rerun(file_id, clips=20)` | re-identify one file with more samples, in the background (never moves anything) |
-| `job_status(job_id, wait_seconds)` | progress or result of a rerun; `wait_seconds` (max 45) waits for it instead of polling |
-| `preview_apply(plan_id)` | exactly what applying would move; required before `apply` |
-| `apply(plan_id, confirm)` | move a plan's confident files; never overwrites |
-| `label(file_id, episode)` | record a hand-checked answer for calibration |
-
-Models see short ids (`5ee1cb8c` is a plan, `5ee1cb8c.3` a file in it) and plain-text
-results, never paths. `apply` needs a `preview_apply` of the same plan, with the same
-moves, in the last 30 minutes, plus `confirm=true`, and it refuses any plan with a
-confident file scoring under `--apply-min-score` (0.99). That guards against mistakes;
-it can't tell a person's consent from a model's, so the tool descriptions tell the
-model to ask the user first. Nothing can delete files or touch ARM.
+- **Now**: what ARM is ripping or transcoding (with `--arm-db`), which disc the
+  watcher is identifying, and re-runs in progress or just finished.
+- **Ready to approve**: plans whose identified files can be moved into the library,
+  with each file's episode, score and destination. **Approve** asks once, then moves
+  them; it never overwrites, and it refuses if anything changed since the page loaded
+  or if any file scores under `--apply-min-score` (0.99).
+- **Unsure files**: files that couldn't be identified and are still on disk, tagged
+  "likely episode" when the best guess fills a gap in the disc's run. **Inspect** shows
+  the top matches, the "not an episode" probability and each clip's transcript, and
+  lets you record a hand-checked **label** for calibration. **Re-run** re-identifies
+  one file with more samples in the background (it never moves anything; an
+  identified result shows up under Ready to approve).
+- **Folders** needing a look, settling, movies and leftovers, and **recent activity**
+  from `events.jsonl`.
 
 ```
-uv sync --extra mcp
-DISKID_MCP_TOKEN=$(openssl rand -hex 32) diskid mcp --host 0.0.0.0 --zip ... --stt-url ...
+diskid ui --zip ... --stt-url ...                          # http://127.0.0.1:8765/
+DISKID_UI_TOKEN=$(openssl rand -hex 32) diskid ui --host 0.0.0.0 --zip ... --stt-url ...
 ```
 
-Without a token the server only starts on a loopback address. On the Pi use
-`deploy/diskid-mcp.service` (set `DISKID_MCP_TOKEN` and `DISKID_MCP_ARGS` in
-`/etc/diskid/diskid.env`). In Open WebUI add a tool server of type MCP (streamable
-HTTP) at `http://<host>:8765/mcp` with the token as the bearer credential. The server
-is stateless, so restarts don't break clients. File names and ARM labels come from
-discs; treat them as untrusted text.
+Without a token the server only starts on a loopback address. With one, the page asks
+for it once and keeps an HttpOnly cookie. On the Pi use `deploy/diskid-ui.service`
+(set `DISKID_UI_TOKEN` and `DISKID_UI_ARGS` in `/etc/diskid/diskid.env`). It's plain
+HTTP: put it behind a TLS reverse proxy if it's reachable beyond your LAN.
 
 ## Remote transcription server
 
