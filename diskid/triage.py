@@ -17,6 +17,7 @@ Pure function of durations so it is easy to test; the watcher supplies them.
 
 from __future__ import annotations
 
+import itertools
 import statistics
 from dataclasses import dataclass
 from typing import Literal
@@ -29,12 +30,39 @@ MIN_EPISODES = 3
 FEATURE_MIN = 80.0
 #: How far the longest file may differ from the claimed runtime (fraction).
 RUNTIME_TOLERANCE = 0.20
+#: A "play all" file is as long as >= PLAY_ALL_MIN_PARTS of the disc's other files put together.
+PLAY_ALL_MIN_PARTS = 3
+PLAY_ALL_TOLERANCE = 0.02
+#: Subset search is exponential; past this many other files, don't look.
+PLAY_ALL_MAX_FILES = 16
 
 
 @dataclass(frozen=True)
 class Verdict:
     kind: Literal["movie", "tv", "review"]
     reason: str
+
+
+def play_all_files(mins: list[float]) -> list[float]:
+    """Durations (minutes) of "play all" titles: files whose length is the sum of
+    at least `PLAY_ALL_MIN_PARTS` of the disc's other files.
+
+    DVD menus often offer a title that plays the episodes back to back, and ARM
+    picks it as the "main feature" (moving the real episodes into `extras/`).
+    It would otherwise look like a 2-3 hour feature and hide an episode-shaped
+    disc. Only the longer file is ever the sum, and every match is dropped.
+    """
+    found = []
+    for i, total in enumerate(mins):
+        others = [m for j, m in enumerate(mins) if j != i and m < total]
+        if len(others) < PLAY_ALL_MIN_PARTS or len(others) > PLAY_ALL_MAX_FILES:
+            continue
+        tol = PLAY_ALL_TOLERANCE * total
+        if any(abs(sum(c) - total) <= tol
+               for n in range(PLAY_ALL_MIN_PARTS, len(others) + 1)
+               for c in itertools.combinations(others, n)):
+            found.append(total)
+    return found
 
 
 def classify(durations_s: list[float], claimed_runtime_min: float | None = None) -> Verdict:
@@ -51,6 +79,10 @@ def classify(durations_s: list[float], claimed_runtime_min: float | None = None)
             return Verdict("movie", f"longest file {longest:.0f} min matches claimed "
                                     f"runtime {claimed_runtime_min:.0f} min")
 
+    play_all = play_all_files(mins)
+    for m in play_all:
+        mins.remove(m)
+    longest = mins[-1] if mins else longest
     in_range = [m for m in mins if EPISODE_MIN <= m <= EPISODE_MAX]
     if in_range:
         med = statistics.median(in_range)
@@ -60,6 +92,9 @@ def classify(durations_s: list[float], claimed_runtime_min: float | None = None)
     if len(similar) >= MIN_EPISODES and longest <= FEATURE_MIN:
         why = (f"{len(similar)} files of ~{statistics.median(similar):.0f} min and nothing "
                f"over {FEATURE_MIN:.0f}")
+        if play_all:
+            why += (f"; ignored {len(play_all)} play-all file(s) of "
+                    f"{', '.join(f'{m:.0f}' for m in play_all)} min")
         if runtime_fits is False:
             why += f" (claimed runtime {claimed_runtime_min:.0f} min doesn't fit)"
         return Verdict("tv", why)

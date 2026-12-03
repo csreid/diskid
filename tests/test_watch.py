@@ -249,6 +249,33 @@ def test_classify_cases():
     assert classify([]).kind == "movie"
 
 
+def test_classify_ignores_a_play_all_title():
+    """The Parks & Rec discs: a 'play all' file that is the sum of the first episodes."""
+    from diskid.triage import classify, play_all_files
+    m = 60
+    disc1 = [156.5, 21.6, 21.4, 21.8, 21.6, 21.5, 21.8, 26.8, 22.9]
+    disc2 = [151.0, 21.6, 21.6, 21.6, 21.6, 21.5, 21.5, 21.6, 53.3, 12.4, 11.0]
+    disc3 = [129.9, 21.7, 21.6, 21.6, 21.6, 21.8, 21.6, 27.4, 42.8, 11.5]
+    for disc in (disc1, disc2, disc3):
+        v = classify([d * m for d in disc], claimed_runtime_min=25)
+        assert v.kind == "tv" and "play-all" in v.reason, v
+    assert play_all_files(disc1) == [156.5]
+    # without the play-all file the old rule would have said 'review'
+    assert classify([156.5 * m, 21.6 * m, 21.4 * m, 21.8 * m, 26.8 * m], 25).kind == "review"
+
+
+def test_play_all_needs_a_real_sum():
+    from diskid.triage import classify, play_all_files
+    m = 60
+    # a feature with extras that don't add up to it is not a play-all disc
+    assert play_all_files([120, 31, 9, 14, 6]) == []
+    assert classify([120 * m, 31 * m, 9 * m, 14 * m, 6 * m]).kind == "movie"
+    # two parts are not enough to call a file 'play all'
+    assert play_all_files([45, 22, 23]) == []
+    # a long file that matches the claimed runtime is still a movie, whatever it sums to
+    assert classify([88 * m, 22 * m, 22 * m, 22 * m, 22 * m], claimed_runtime_min=88).kind == "movie"
+
+
 def test_triage_dir_only_tv_shaped_discs_proceed(tmp_path, monkeypatch):
     import diskid.watch as watch_mod
     durations = {}
