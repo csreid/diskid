@@ -71,10 +71,26 @@ def label_for(db_path: Path, disc_dir: Path) -> str | None:
     return job.get("label") if job else None
 
 
+#: Values ARM stores when it couldn't read the disc's volume label.
+PLACEHOLDER_LABELS = {"", "not identified", "none", "null", "unknown", "no label"}
+
+
 def show_hint(db_path: Path, disc_dir: Path) -> str | None:
-    """A show-name hint for `disc_dir` from its ARM label, or None."""
-    label = label_for(db_path, disc_dir)
-    return clean_label(label) if label else None
+    """A show-name hint for `disc_dir` from its ARM label, or None.
+
+    A placeholder label ("not identified": ARM couldn't read the volume label)
+    says nothing, so the job's own title (ARM's guess from the web, e.g.
+    `A-Parks-and-Recreation-Special`) is the next best clue. A real label always wins:
+    the title is often a wrong *movie* match for a TV disc.
+    """
+    job = job_for(db_path, disc_dir)
+    if not job:
+        return None
+    label = (job.get("label") or "").strip()
+    if label.lower() not in PLACEHOLDER_LABELS:
+        return clean_label(label)
+    title = (job.get("title") or "").replace("-", " ").strip()
+    return clean_label(title) if title.lower() not in PLACEHOLDER_LABELS else None
 
 
 def recent_jobs(db_path: Path, n: int = 3) -> list[dict]:

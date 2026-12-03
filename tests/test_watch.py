@@ -205,6 +205,27 @@ def test_label_lookup_uses_last_two_path_components(tmp_path):
     assert show_hint(tmp_path / "missing.db", host) is None
 
 
+def test_placeholder_label_falls_back_to_the_job_title(tmp_path):
+    """ARM stores the literal 'not identified' when it can't read the volume label."""
+    import sqlite3
+    from diskid.arm import show_hint
+    db = tmp_path / "arm.db"
+    con = sqlite3.connect(db)
+    con.execute("create table job (job_id integer, label text, title text, path text)")
+    con.executemany("insert into job values (?,?,?,?)", [
+        (1, "not identified", "A-Parks-and-Recreation-Special", "/home/arm/media/movies/A (2020)_1"),
+        (2, "30_ROCK", "Barbie-in-Rock-N-Royals", "/home/arm/media/movies/B (2015)_2"),   # real label wins
+        (3, "not identified", "not identified", "/home/arm/media/movies/C (2020)_3"),
+        (4, "", None, "/home/arm/media/movies/D (2020)_4"),
+    ])
+    con.commit(); con.close()
+    root = tmp_path / "srv" / "movies"
+    assert show_hint(db, root / "A (2020)_1") == "A Parks and Recreation Special"
+    assert show_hint(db, root / "B (2015)_2") == "30 ROCK"
+    assert show_hint(db, root / "C (2020)_3") is None
+    assert show_hint(db, root / "D (2020)_4") is None
+
+
 def test_watch_passes_arm_hint(tmp_path):
     import sqlite3
     db = tmp_path / "arm.db"
