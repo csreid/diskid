@@ -77,6 +77,20 @@ def subtitle_words(z: zipfile.ZipFile, entry: str) -> list[tuple[str, float]]:
     return words
 
 
+def _readable_words(z: zipfile.ZipFile, entry: str) -> list[tuple[str, float]]:
+    """`subtitle_words`, but a corrupt archive file yields no words (and a warning).
+
+    Community uploads include files that aren't well-formed XML; one of them
+    must not make a whole show unloadable. An empty doc is already skipped by
+    the matchers.
+    """
+    try:
+        return subtitle_words(z, entry)
+    except ET.ParseError as e:
+        print(f"warning: skipping unparseable subtitle file {entry}: {e}", file=sys.stderr)
+        return []
+
+
 def episode_imdb_ids(zip_path: Path, show_id: int) -> dict[EpisodeKey, int]:
     """Map (season, episode) -> the episode's own IMDb id.
 
@@ -98,7 +112,9 @@ def show_word_docs(zip_path: Path, show_id: int) -> dict[EpisodeKey, list[list[t
     docs: dict[EpisodeKey, list[list[tuple[str, float]]]] = {}
     with zipfile.ZipFile(zip_path) as z:
         for key, entries in episodes.items():
-            docs[key] = [subtitle_words(z, e) for e in entries]
+            files = [d for d in (_readable_words(z, e) for e in entries) if d]
+            if files:  # an episode whose every file was unreadable is simply absent
+                docs[key] = files
     return docs
 
 
@@ -149,4 +165,4 @@ def movie_word_docs(zip_path: Path, imdb_id: int) -> list[list[tuple[str, float]
     """Every subtitle file of one movie as a (word, timestamp) sequence."""
     entries = movie_subtitles(zip_path, imdb_id)
     with zipfile.ZipFile(zip_path) as z:
-        return [subtitle_words(z, e) for e in entries]
+        return [_readable_words(z, e) for e in entries]

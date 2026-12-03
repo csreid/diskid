@@ -39,3 +39,26 @@ def test_episode_filename():
     # '*' is stripped for Windows-safe filenames
     assert episode_filename("M*A*S*H", 2, 13, ".mkv") == "MASH - S02E13.mkv"
     assert sanitize_filename('What/If: A "Question"') == "WhatIf A Question"
+
+
+def test_corrupt_subtitle_file_is_skipped_not_fatal(tmp_path, monkeypatch, capsys):
+    """One malformed XML upload (seen in Parks and Recreation) must not make the show unloadable."""
+    import zipfile
+    import diskid.subdb as subdb
+
+    good = ('<document><s id="1"><time id="T1S" value="00:00:01,000"/>hello there friend'
+            '<time id="T1E" value="00:00:03,000"/></s></document>')
+    bad = '<document><s id="1">oops & not <well formed</s>'
+    zp = tmp_path / "en.zip"
+    base = "OpenSubtitles/raw/en/2010"
+    with zipfile.ZipFile(zp, "w") as z:
+        z.writestr(f"{base}/1_9_1_1/good.xml", good)
+        z.writestr(f"{base}/1_9_1_1/bad.xml", bad)
+        z.writestr(f"{base}/2_9_1_2/only_bad.xml", bad)
+    monkeypatch.setattr(subdb, "show_subtitles", lambda z_, sid: {
+        (1, 1): [f"{base}/1_9_1_1/good.xml", f"{base}/1_9_1_1/bad.xml"],
+        (1, 2): [f"{base}/2_9_1_2/only_bad.xml"],
+    })
+    docs = subdb.show_word_docs(zp, 9)
+    assert list(docs) == [(1, 1)] and len(docs[(1, 1)]) == 1   # bad file dropped, bad-only episode absent
+    assert "skipping unparseable subtitle file" in capsys.readouterr().err
